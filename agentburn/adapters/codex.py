@@ -12,7 +12,8 @@ every line `{"timestamp", "type", "payload"}`:
 
 Usage is taken as the DELTA of the cumulative counter, so a repeated
 token_count (rate-limit refreshes re-send the same totals) counts once.
-`input_tokens` includes `cached_input_tokens` (total = input + output).
+`input_tokens` includes `cached_input_tokens`, and `output_tokens` includes
+`reasoning_output_tokens` (total = input + output).
 
 Codex does not record costs locally and on a ChatGPT plan there is no honest
 per-token price, so this adapter reports tokens and windows, never dollars —
@@ -234,11 +235,14 @@ def load(
             snap.compactions[sid] = scan["compactions"]
         cwd = scan.get("cwd")
         title = f"{os.path.basename((cwd or '').rstrip('/')) or 'thread'}/{sid[-8:]}"
+        # Cached scans and window cells use Codex's reasoning-inclusive output.
+        # SessionRec adds reasoning separately, so split it out at this boundary.
+        reasoning = max(0, min(scan.get("reasoning", 0), scan["out"]))
         snap.sessions.append(SessionRec(
             id=sid, source=source, model=scan["model"], started_at=scan["first"], ended_at=scan["last"],
             parent_id=None, title=title[:80], api_calls=scan["calls"], input_tokens=scan["inp"],
-            output_tokens=scan["out"], cache_read_tokens=scan["cr"], cache_write_tokens=0,
-            reasoning_tokens=scan.get("reasoning", 0), cost_usd=None, cost_basis="unknown",
+            output_tokens=scan["out"] - reasoning, cache_read_tokens=scan["cr"], cache_write_tokens=0,
+            reasoning_tokens=reasoning, cost_usd=None, cost_basis="unknown",
             message_count=scan["lines"], project=cwd,
         ))
     if not snap.sessions:
