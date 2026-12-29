@@ -1278,15 +1278,20 @@ def main():
     ok("codex: one session, the empty thread skipped", len(cxs.sessions) == 1 and cxs.agent == "codex")
     cr = cxs.sessions[0]
     ok("codex: repeated token_count is not a call", cr.api_calls == 3, str(cr.api_calls))
-    ok("codex: deltas of the cumulative counter, cached split out of input",
-       cr.input_tokens == 25_000 and cr.cache_read_tokens == 20_000 and cr.output_tokens == 2_500
+    ok("codex: deltas split cached input and reasoning output",
+       cr.input_tokens == 25_000 and cr.cache_read_tokens == 20_000 and cr.output_tokens == 2_000
        and cr.reasoning_tokens == 500, f"{cr.input_tokens} {cr.cache_read_tokens} {cr.output_tokens}")
     ok("codex: model from turn_context, cwd from session_meta, cli source",
        cr.model == "gpt-5.5" and cr.project == cx_cwd and cr.source == "cli")
     ok("codex: title from the working directory", cr.title.startswith("codexproj/"))
     ok("codex: no dollars", cr.cost_usd is None and cr.cost_basis == "unknown")
     ok("codex: cells agree with the session", sum(c.cache_read_tokens for c in cxs.usage_cells) == 20_000
-       and sum(c.calls for c in cxs.usage_cells) == 3)
+       and sum(c.calls for c in cxs.usage_cells) == 3
+       and sum(c.output_tokens for c in cxs.usage_cells) == cr.output_tokens + cr.reasoning_tokens
+       and cr.total_tokens == 47_500)
+    # Loading the same cached scan must keep the normalized total.
+    ok("codex: cached scan keeps provider total",
+       codex.load(db_path=cx_root, days=30, now=now).sessions[0].total_tokens == 47_500)
     ok("codex: compaction counted", cxs.compactions.get(cr.id) == 1)
     ok("codex: rate-limit samples kept for both windows",
        len(cxs.rate_limits) == 8 and {r.window_minutes for r in cxs.rate_limits} == {300, 10080})
@@ -1328,6 +1333,11 @@ def main():
     r_cx = subprocess.run([sys.executable, "-m", "agentburn.cli", "--agent", "codex", "--db", cx_root, "--no-color"],
                           capture_output=True, text=True, encoding="utf-8", errors="replace")
     ok("cli codex: end-to-end", r_cx.returncode == 0 and "gpt-5.5" in r_cx.stdout, (r_cx.stdout + r_cx.stderr)[-400:])
+    r_cx_json = subprocess.run([sys.executable, "-m", "agentburn.cli", "--agent", "codex", "--db", cx_root, "--json"],
+                               capture_output=True, text=True, encoding="utf-8", errors="replace")
+    ok("cli codex: report agrees with provider total",
+       r_cx_json.returncode == 0 and json.loads(r_cx_json.stdout)["total"]["tokens"] == 47_500,
+       (r_cx_json.stdout + r_cx_json.stderr)[-400:])
 
     print("gemini: per-turn tokens, projects.json label→cwd, toolCalls:")
     gm_home = tempfile.mkdtemp()
